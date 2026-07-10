@@ -1,150 +1,130 @@
-# RLHF-Lite: Preference Tuning for Code Generation
+<div align="center">
 
-> **Research Question:** Can preference tuning (RLHF) make a small language model produce better coding responses than supervised fine-tuning alone?
+# RLHF-Lite
 
-![Status](https://img.shields.io/badge/Phase%202-In%20Progress-yellow)
-![Course](https://img.shields.io/badge/COSC%20088-Summer%202026-blue)
-![Model](https://img.shields.io/badge/Model-Qwen2.5--Coder--7B-8B2BE2)
-![Hardware](https://img.shields.io/badge/GPU-RTX%20PRO%206000%20Blackwell%2096GB-76B900?logo=nvidia&logoColor=white)
+**A from-scratch RLHF pipeline — SFT → Reward Model → PPO — across four domains, in one notebook.**
 
-## Overview
+*No TRL. No high-level RLHF library. Raw `transformers`, `peft`, and a hand-rolled PPO loop.*
 
-A full end-to-end RLHF pipeline — Supervised Fine-Tuning → Reward Model → PPO — applied to code generation. Built to test whether a learned reward signal from human preference data can push a small model beyond what SFT alone achieves, measured by **execution-based evaluation** (pass@1 on HumanEval and MBPP).
+[![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![HuggingFace](https://img.shields.io/badge/🤗%20Transformers-yellow)](https://huggingface.co/docs/transformers)
+[![PEFT](https://img.shields.io/badge/PEFT-LoRA-9146FF)](https://huggingface.co/docs/peft)
+[![Gradio](https://img.shields.io/badge/Gradio-Demo-F97316?logo=gradio&logoColor=white)](https://gradio.app/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)](#license)
 
-**Pipeline:**
-```
-CodeAlpaca-20K ──┐
-                  ├──► Data Filtering (~12k examples) ──► SFT (QLoRA) ──► Reward Model ──► PPO ──► Eval
-Alpaca (filtered)──┘
-```
+</div>
 
 ---
 
-## Phase 1 — Complete ✅
+## What This Is
 
-### What We Built
+RLHF-Lite implements the full RLHF pipeline **by hand** — Supervised Fine-Tuning, a Bradley-Terry Reward Model, and a custom REINFORCE + KL-penalty PPO loop — and runs it across **four independent domains** with one shared training recipe and one model family. It ships as a single end-to-end notebook: run it top to bottom and you get trained checkpoints, evaluation metrics, and a live Gradio demo comparing **Base → SFT → PPO** outputs side by side.
 
-Implemented the full RLHF pipeline end-to-end in a single Google Colab notebook:
-
-**1. Supervised Fine-Tuning (SFT)**
-- Base model: `Qwen/Qwen2-1.5B-Instruct`
-- Dataset: Filtered Alpaca + CodeAlpaca-20K (~12,000 examples)
-- Method: 4-bit QLoRA — completion-only labels (loss computed on response tokens only, not instructions)
-
-**2. Reward Model**
-- Trained on synthetic preference pairs: *chosen* = SFT response, *rejected* = truncated version
-- Loss: Bradley-Terry pairwise ranking loss
-
-**3. PPO**
-- REINFORCE-style policy gradient loop
-- KL penalty against frozen SFT reference model to prevent reward hacking
-
-### Phase 1 Results
-
-| Metric | Base | SFT | PPO |
-|---|---|---|---|
-| Perplexity ↓ | 3.70 | 4.29 | 4.29 |
-| ROUGE-L ↑ | 0.219 | **0.641** | 0.636 |
-| BERTScore F1 ↑ | 0.877 | **0.939** | 0.939 |
-
-SFT showed strong improvement over base. PPO held steady — KL penalty working as intended. Qualitatively, SFT/PPO responses shifted from verbose explanations to **clean, direct code output**.
-
----
-
-## What Changed — Advisor Feedback
-
-Phase 1 revealed two key limitations:
-
-1. **Evaluation mismatch**: ROUGE-L and BERTScore measure text similarity, not functional correctness. Two functions can look identical but one fails; or look completely different but both pass. Code evaluation requires execution.
-
-2. **Weak reward signal**: Synthetic preference pairs (truncated = rejected) produce a signal too weak to meaningfully improve over SFT.
-
----
-
-## Phase 2 — In Progress 🔨
-
-### Stronger Model
-Upgrading to **`Qwen2.5-Coder-7B-Instruct`** — purpose-built for coding, significantly higher baseline on coding benchmarks. NVIDIA RTX PRO 6000 Blackwell (96 GB VRAM) enables full bf16 precision for 7B with no quantization needed.
-
-### Better Preference Data
-- Real coding datasets: CodeAlpaca, OSS-Instruct style data
-- Preference pairs constructed from actual correctness: *chosen* = passing solution, *rejected* = buggy/failing solution — a meaningfully stronger reward signal
-
-### Execution-Based Evaluation
-
-| Benchmark | Size | Type |
-|---|---|---|
-| **HumanEval** | 164 problems | Unit test pass@1 (primary) |
-| **MBPP** | 374 problems | Unit test pass@1 (primary) |
-| **EvalPlus** (HumanEval+) | 80× more test cases | Reduces false positives |
-| LiveCodeBench / BigCodeBench | Subset | Contamination-free, aspirational |
-
-ROUGE-L and BERTScore retained as supplementary metrics only.
-
-### Target Claim
-> PPO with a learned reward model improves pass@1 on coding benchmarks beyond what SFT alone achieves.
-
----
-
-## Project Structure
-
-```
-rlhf-lite/
-├── phase1/
-│   ├── rlhf_pipeline_phase1.ipynb   # Full SFT + Reward Model + PPO (Qwen2-1.5B, QLoRA)
-│   └── results/
-│       └── phase1_metrics.md        # Perplexity, ROUGE-L, BERTScore results
-├── phase2/
-│   ├── sft_qwen_coder_7b.ipynb      # SFT on Qwen2.5-Coder-7B (in progress)
-│   ├── reward_model.ipynb           # Reward model with real preference pairs
-│   ├── ppo_training.ipynb           # PPO training loop
-│   └── evaluation/
-│       ├── humaneval_eval.ipynb     # pass@1 on HumanEval
-│       └── mbpp_eval.ipynb          # pass@1 on MBPP
-└── requirements.txt
-```
-
----
+> **Research question:** Does the benefit of PPO over SFT depend on task type — objective vs. subjective?
+>
+> **Answer:** Yes. PPO adds real gains on subjective tasks (customer support, creative writing) and essentially nothing on objective tasks (code), where SFT alone already captures the ceiling.
 
 ## Tech Stack
 
-- **Models**: Qwen2-1.5B-Instruct (Phase 1), Qwen2.5-Coder-7B-Instruct (Phase 2)
-- **Fine-tuning**: QLoRA via PEFT (Phase 1), full bf16 (Phase 2)
-- **Training**: HuggingFace TRL — SFTTrainer, PPOTrainer
-- **Evaluation**: EvalPlus, HumanEval, MBPP
-- **Hardware**: NVIDIA RTX PRO 6000 Blackwell, ~96 GB VRAM
-
----
-
-## Related Work
-
-| Paper | Relevance |
+| Layer | Tools |
 |---|---|
-| InstructGPT (Ouyang et al., 2022) | Pipeline architecture we follow |
-| QLoRA (Dettmers et al., 2023) | Quantization method used in Phase 1 |
-| CodeRL / PPOCoder (Le et al. 2022, Shojaee et al. 2023) | RL for code with execution-based rewards — closest to our target |
-| WaveCoder / CodeAlpaca (2023–2024) | Instruction tuning on coding data, same datasets |
-| HumanEval (Chen et al., 2021) · EvalPlus (2023) | Evaluation benchmarks adopted in Phase 2 |
-| DPO (Rafailov et al., 2023) | Simpler PPO alternative — natural future work |
+| **Models** | Qwen2.5-7B-Instruct · Qwen2.5-Coder-7B-Instruct |
+| **Fine-tuning** | 🤗 `transformers` · `peft` (LoRA) · `datasets` |
+| **RL** | Custom PPO / REINFORCE + KL-penalty loop (pure PyTorch, no TRL) |
+| **Reward Modeling** | `AutoModelForSequenceClassification` + LoRA, Bradley-Terry pairwise loss |
+| **Evaluation** | ROUGE-L · BLEU · BERTScore · Perplexity · pass@1 (execution-based) · LLM-as-judge (Anthropic API) |
+| **Demo** | Gradio `Blocks` (multi-tab, lazy model loading) |
+| **Compute** | A100 GPU (Google Colab) |
+| **Storage** | Google Drive (checkpointing between stages) |
 
----
+## The Pipeline
 
-## Checklist
+Every domain runs through the same three stages:
 
-- [x] Data filtering and preparation (Alpaca + CodeAlpaca-20K)
-- [x] SFT with 4-bit QLoRA on Qwen2-1.5B-Instruct
-- [x] Synthetic reward model (Bradley-Terry)
-- [x] PPO training with KL penalty
-- [x] Phase 1 evaluation (Perplexity, ROUGE-L, BERTScore)
-- [ ] Upgrade to Qwen2.5-Coder-7B-Instruct
-- [ ] Construct real preference pairs (correct vs. buggy)
-- [ ] Retrain reward model on real preference data
-- [ ] PPO Phase 2
-- [ ] HumanEval pass@1 evaluation
-- [ ] MBPP pass@1 evaluation
-- [ ] EvalPlus evaluation
-- [ ] Final write-up and results
+```
+   ┌─────────┐        ┌──────────────┐        ┌─────────┐
+   │   SFT   │ ─────▶ │ Reward Model │ ─────▶ │   PPO   │
+   └─────────┘        └──────────────┘        └─────────┘
+   LoRA fine-tune      Bradley-Terry           REINFORCE
+   on domain data       pairwise loss          + KL penalty
+```
 
----
+**1 · SFT** — LoRA (r=16, α=32) on attention (q,k,v,o) + MLP (gate,up,down) projections. 11,400 examples/domain, 3 epochs, cosine LR, bf16. Completion-only masking (`label = -100` on instruction tokens) is baked in at preprocessing time.
 
-*COSC 088 — Summer 2026 Final Project · Towson University*
+**2 · Reward Model** — Scalar head + rank-8 LoRA, trained with `-log(sigmoid(score_chosen − score_rejected))`. Preference pairs are constructed differently per domain — execution-verified for code, rubric-scored for support, ROUGE-referenced for email, judge-labeled for creative writing.
+
+**3 · PPO** — Custom loop optimizing `reward − kl_coef × KL(policy ‖ reference)`, where the reference is a frozen copy of the merged SFT model acting as an anchor against reward hacking. 2 epochs, `kl_coef = 0.1`.
+
+LoRA weights are merged (`merge_and_unload()`) and checkpointed to Drive after every stage, so the notebook can resume from any point without retraining earlier stages.
+
+## Results
+
+| Domain | Key Metric | Base | SFT | PPO |
+|---|---|---:|---:|---:|
+| **Code** | pass@1 | 0.00 | 0.75 | 0.75 |
+| **Customer Support** | Helpfulness | 0.527 | 0.788 | **0.822** |
+| **Email** | Subject BLEU | 2.30 | **22.05** | 20.85 |
+| **Creative Writing** | BERTScore | 0.808 | 0.815 | **0.816** |
+
+**Takeaway:** SFT drives most of the quality gain everywhere. PPO's marginal contribution shows up only on subjective, preference-driven tasks (Support: +3.4% over SFT) — on objective tasks like Code, PPO has no signal left to push once SFT has already solved correctness.
+
+<details>
+<summary><strong>Full per-domain metrics, preference pair construction, and RM/PPO training curves</strong></summary>
+
+**Code** (Qwen2.5-Coder-7B-Instruct) — Alpaca (coding) + CodeAlpaca-20K, 11,400 examples. Pairs: 4 HumanEval solutions/problem at temps [0.2, 0.6, 1.0, 1.4], executed via subprocess → 106 verified pairs. RM loss 0.44→0.22 (chosen 8.44 / rejected 1.80). PPO reward 8.09→7.92.
+
+**Customer Support** (Qwen2.5-7B-Instruct) — Bitext customer-support, 27 intents, 11,400 examples. Pairs: 4 replies/prompt scored on a helpfulness rubric → 43 pairs. RM loss 0.74→0.36 (chosen 6.63 / rejected 4.84). PPO reward 5.85→5.68. ROUGE-L 0.186→0.437→0.445.
+
+**Email** (Qwen2.5-7B-Instruct) — AESLC, 11,400 examples. Pairs: 4 subject lines/email scored by ROUGE-L vs. gold + brevity → 37 pairs. RM loss 0.62→0.37 (chosen 9.31 / rejected 5.69). PPO reward 8.05→7.87. ROUGE-L 0.260→0.389→0.387.
+
+**Creative Writing** (Qwen2.5-7B-Instruct) — `euclaise/writingprompts`, 11,400 examples. Pairs: 2 stories/prompt at different temps, LLM-judged (Anthropic API + deterministic fallback) → 37 pairs. RM loss 1.27→0.27 (chosen 5.97 / rejected 2.14). PPO reward 0.70→0.78. Perplexity 23.30→17.16→17.14. Quality judge score 7.59→2.83→2.67 — a **metric artifact**: the judge was calibrated to the base model's florid style and penalized the more concise, prompt-aligned SFT/PPO outputs.
+
+</details>
+
+## Interactive Demo
+
+The notebook ends with a **Gradio `Blocks`** app — one tab per domain, each showing **Base / SFT / PPO** completions for the same prompt side by side, plus a live scoring table (ROUGE-L, BERTScore, and the domain-specific metric).
+
+- Models load **lazily per tab** to stay within VRAM — switching domains frees the previous domain's weights
+- `share=True` gives a public demo link straight from Colab
+- Comes preloaded with example prompts per domain
+
+```python
+# Launch from the final notebook cell
+demo.launch(share=True)
+```
+
+## Run It
+
+Everything — training, evaluation, and the demo — runs from a single notebook, end to end, on a Colab A100.
+
+1. Open the notebook in Colab and set the runtime to **A100**
+2. Run all cells top to bottom — each stage (SFT → RM → PPO) checkpoints to Google Drive automatically
+3. The final cells launch the Gradio demo inline
+
+> **Note:** full end-to-end training across all four domains is compute-heavy. Pre-trained checkpoints can be loaded directly to skip straight to the PPO stage or the demo — see the notebook's checkpoint-loading cell.
+
+## Key Findings
+
+- **PPO's value is task-dependent.** Real gains on subjective tasks (Support +3.4% over SFT); zero movement on objective tasks (Code pass@1) once SFT has already solved correctness.
+- **Secondary metrics mislead on code.** Perplexity rose and ROUGE-L fell post-SFT even as pass@1 jumped 0%→75%, because SFT taught clean, minimal code against a test set with mixed prose+code. pass@1 is the only trustworthy signal for code quality here.
+- **LLM-judge scores can penalize genuine improvement.** Creative writing "quality" dropped post-SFT despite BERTScore and perplexity both improving, because the judge was anchored to the base model's verbose style rather than task-appropriate concision.
+
+## Bugs Fixed Along the Way
+
+| Issue | Fix |
+|---|---|
+| `human-eval` install fails on Colab | Dropped the pip install; load HumanEval from `openai/openai_humaneval` on HF + custom subprocess execution harness |
+| `torchao` version mismatch in PEFT | Pinned `torchao>=0.16.0` in the install cell |
+| `ImportError: VideoReader` from `torchvision.io` | Removed `.set_format("torch")` calls — `DefaultDataCollator` handles tensor conversion without triggering the torchvision import |
+
+## Limitations
+
+- Preference pair sets are small (37–106/domain), reflecting the cost of execution-verification and LLM-judge labeling at this scale
+- The creative writing quality judge is not calibrated for the stylistic shift SFT induces (see Key Findings)
+- PPO used a fixed `kl_coef` and 2 epochs — no hyperparameter sweep was performed
+
+
+
+
