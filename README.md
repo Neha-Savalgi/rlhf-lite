@@ -126,5 +126,3 @@ Everything — training, evaluation, and the demo — runs from a single noteboo
 - PPO used a fixed `kl_coef` and 2 epochs — no hyperparameter sweep was performed
 
 
-
-
